@@ -1,0 +1,10 @@
+{
+  "session_id": "manual_run",
+  "step": "scan_dates",
+  "route": "ADM_DIR",
+  "origin": "Adama",
+  "dest": "Dire Dawa",
+  "last_url": "https://passenger.edrsc.com/",
+  "last_shot": "dates.png",
+  "available_dates": []
+}
