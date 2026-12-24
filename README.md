@@ -1,11 +1,20 @@
-# EDR Interactive Booking Bot
+# EDR TeleBotHost + GitHub Actions Booking System
 
-Interactive Ethio-Djibouti Railway (EDR) ticket booking assistant starting from the **Available schedules** page, accepting user inputs directly in Telegram (URL if omitted, 16-digit Fayda FAN/FCN if omitted, 6-digit OTP, coach class, and coach/seat number).
+Interactive `/book` flow where **TeleBotHost** owns the Telegram conversation and dispatches step-by-step **GitHub Actions** Playwright workers on `ubuntu-24.04`.
 
-## Setup Instructions
-1. Create a new Telegram bot via `@BotFather` and copy the Bot Token.
-2. Open the bot in Telegram and tap **Start** (every allowed user must tap **Start** once).
-3. In GitHub, add repository secrets:
-   - `TELEGRAM_BOT_TOKEN`: Your new Telegram bot token
-   - `EDR_URL` *(optional)*: Default Available schedules / booking URL
-4. Run **Actions → EDR Interactive Booking → Run workflow**.
+## Files
+- `telebothost_bot.py`: Webhook handler for TeleBotHost (`/book`, inline route/class/berth buttons, FAN, OTP, coach, seat, CONFIRM).
+- `.github/workflows/edr-step-worker.yml`: Step-based GitHub Actions workflow.
+- `state_store.py`: Restores and saves per-session state (`storage_state.json`, `state.json`, screenshots) to the `bot-state` branch.
+- `edr_worker.py`: Playwright step runner (`scan_dates`, `request_otp`, `submit_otp`, `select_seat`, `confirm_pay`).
+- `requirements.txt`: Python dependencies.
+
+## GitHub Secrets Required
+- `TELEGRAM_BOT_TOKEN`
+- `EDR_URL`
+
+## TeleBotHost Env Vars Required
+- `TELEGRAM_BOT_TOKEN`
+- `GITHUB_TOKEN` (fine-grained PAT with **Actions: Read and write** and **Contents: Read and write** on the repo)
+- `GITHUB_REPO` (`owner/repo`)
+- `WORKFLOW_FILE` (`edr-step-worker.yml`)
