@@ -1,23 +1,24 @@
 import json
 import os
 import re
+import time
 import requests
 from playwright.sync_api import sync_playwright
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-CHAT_ID = str(os.environ["CHAT_ID"]).strip()
-SESSION_ID = os.environ["SESSION_ID"].strip()
-STEP = os.environ["STEP"].strip()
+CHAT_ID = (os.environ.get("CHAT_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+SESSION_ID = (os.environ.get("SESSION_ID") or "manual_run").strip()
+STEP = (os.environ.get("STEP") or "scan_dates").strip()
 EDR_URL = os.environ["EDR_URL"].strip()
 
-ROUTE = os.environ.get("ROUTE", "ADM_DIR").strip()
-TRAVEL_DATE = os.environ.get("TRAVEL_DATE", "").strip()
-COACH_CLASS = os.environ.get("COACH_CLASS", "Regular Seat").strip()
-BERTH_PREF = os.environ.get("BERTH_PREF", "").strip()
-FAN_NUMBER = re.sub(r"\s+", "", os.environ.get("FAN_NUMBER", ""))
-OTP_CODE = re.sub(r"\D", "", os.environ.get("OTP_CODE", ""))
-COACH_CODE = os.environ.get("COACH_CODE", "").strip().upper()
-SEAT_NUMBER = os.environ.get("SEAT_NUMBER", "").strip()
+ROUTE = (os.environ.get("ROUTE") or "ADM_DIR").strip()
+TRAVEL_DATE = (os.environ.get("TRAVEL_DATE") or "").strip()
+COACH_CLASS = (os.environ.get("COACH_CLASS") or "Regular Seat").strip()
+BERTH_PREF = (os.environ.get("BERTH_PREF") or "").strip()
+FAN_NUMBER = re.sub(r"\s+", "", os.environ.get("FAN_NUMBER") or "")
+OTP_CODE = re.sub(r"\D", "", os.environ.get("OTP_CODE") or "")
+COACH_CODE = (os.environ.get("COACH_CODE") or "").strip().upper()
+SEAT_NUMBER = (os.environ.get("SEAT_NUMBER") or "").strip()
 
 WORK_DIR = "work"
 STATE_PATH = os.path.join(WORK_DIR, "state.json")
@@ -39,6 +40,8 @@ def save_state(state: dict):
 
 
 def tg_send(text: str):
+    if not CHAT_ID:
+        return
     requests.post(
         f"{API_BASE}/sendMessage",
         json={"chat_id": CHAT_ID, "text": text, "parse_mode": "Markdown"},
@@ -47,6 +50,8 @@ def tg_send(text: str):
 
 
 def tg_send_photo(path: str, caption: str = ""):
+    if not CHAT_ID:
+        return
     if not os.path.exists(path):
         tg_send(caption)
         return
@@ -57,6 +62,38 @@ def tg_send_photo(path: str, caption: str = ""):
             files={"photo": f},
             timeout=30,
         )
+
+
+def tg_wait_reply(prompt: str, timeout_sec: int = 240) -> str:
+    if not CHAT_ID:
+        raise ValueError("Missing CHAT_ID input and TELEGRAM_CHAT_ID secret.")
+    last_id = 0
+    try:
+        r = requests.get(f"{API_BASE}/getUpdates", timeout=15).json()
+        if r.get("result"):
+            last_id = r["result"][-1]["update_id"]
+    except Exception:
+        pass
+    tg_send(prompt)
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        try:
+            r = requests.get(
+                f"{API_BASE}/getUpdates",
+                params={"offset": last_id + 1, "timeout": 10},
+                timeout=15,
+            ).json()
+            for upd in r.get("result", []):
+                last_id = upd["update_id"]
+                msg = upd.get("message", {})
+                if str(msg.get("chat", {}).get("id")) == str(CHAT_ID):
+                    text = (msg.get("text") or "").strip()
+                    if text:
+                        return text
+        except Exception:
+            pass
+        time.sleep(2)
+    raise TimeoutError("Timed out waiting for your reply in Telegram.")
 
 
 def open_context(p):
@@ -109,8 +146,12 @@ def fill_fayda_otp(fayda_page, otp_digits: str):
 
 
 def step_scan_dates(page, context, state: dict):
-    origin, dest = ("Adama", "Dire Dawa") if ROUTE == "ADM_DIR" else ("Dire Dawa", "Adama")
-    state.update({"route": ROUTE, "origin": origin, "dest": dest})
+    route = ROUTE
+    if CHAT_ID and ROUTE not in ("ADM_DIR", "DIR_ADM"):
+        reply = tg_wait_reply("Choose direction: reply `1` for Adama -> Dire Dawa or `2` for Dire Dawa -> Adama:", 120)
+        route = "DIR_ADM" if reply.strip() == "2" else "ADM_DIR"
+    origin, dest = ("Adama", "Dire Dawa") if route == "ADM_DIR" else ("Dire Dawa", "Adama")
+    state.update({"route": route, "origin": origin, "dest": dest})
     page.goto(EDR_URL, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(2500)
     shot = persist_context(context, page, state, "dates.png")
@@ -122,20 +163,23 @@ def step_scan_dates(page, context, state: dict):
         listed = "\n".join(f"• `{d}`" for d in dates)
         tg_send_photo(
             shot,
-            f"📅 *{origin} → {dest}* dates found:\n{listed}\n"
-            "Reply with the date (YYYY-MM-DD) in the bot.",
+            f"📅 *{origin} → {dest}* dates found:\n{listed}\nReply with the date (YYYY-MM-DD).",
         )
     else:
         tg_send_photo(
             shot,
-            f"📅 *{origin} → {dest}* scan complete. Reply with your desired date (YYYY-MM-DD) or check screenshot.",
+            f"📅 *{origin} → {dest}* scan complete. Check screenshot for available seats.",
         )
 
 
 def step_request_otp(page, context, state: dict):
-    if len(FAN_NUMBER) != 16:
+    fan = FAN_NUMBER
+    if len(fan) != 16 and CHAT_ID:
+        raw = tg_wait_reply("🪪 Reply with your *16-digit Fayda FAN/FCN* number:", 240)
+        fan = re.sub(r"\D", "", raw)
+    if len(fan) != 16:
         raise ValueError("FAN_NUMBER must be 16 digits.")
-    state.update({"travel_date": TRAVEL_DATE, "coach_class": COACH_CLASS, "berth_pref": BERTH_PREF, "fan": FAN_NUMBER})
+    state.update({"travel_date": TRAVEL_DATE, "coach_class": COACH_CLASS, "berth_pref": BERTH_PREF, "fan": fan})
     page.goto(EDR_URL, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(1500)
     if TRAVEL_DATE:
@@ -165,7 +209,7 @@ def step_request_otp(page, context, state: dict):
         pass
     fan_input = fayda_page.locator("input").first
     fan_input.wait_for(timeout=20000)
-    fan_input.fill(FAN_NUMBER)
+    fan_input.fill(fan)
     fayda_page.get_by_role("button", name=re.compile("Get One-Time Code", re.I)).click()
     fayda_page.wait_for_timeout(1500)
     shot = persist_context(context, fayda_page, state, "fayda_otp.png")
@@ -173,11 +217,15 @@ def step_request_otp(page, context, state: dict):
 
 
 def step_submit_otp(page, context, state: dict):
-    if len(OTP_CODE) != 6:
+    otp = OTP_CODE
+    if len(otp) != 6 and CHAT_ID:
+        raw = tg_wait_reply("🔐 Reply with the *6-digit Fayda OTP* code:", 240)
+        otp = re.sub(r"\D", "", raw)
+    if len(otp) != 6:
         raise ValueError("OTP_CODE must be 6 digits.")
     url = state.get("last_url") or EDR_URL
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
-    fill_fayda_otp(page, OTP_CODE)
+    fill_fayda_otp(page, otp)
     page.wait_for_timeout(2500)
     try:
         page.get_by_role("button", name=re.compile("Continue to seat selection", re.I)).click(timeout=15000)
@@ -194,29 +242,35 @@ def step_submit_otp(page, context, state: dict):
 
 
 def step_select_seat(page, context, state: dict):
-    state["coach_code"] = COACH_CODE
+    coach = COACH_CODE
+    if not coach and CHAT_ID:
+        coach = tg_wait_reply("🚃 Reply with coach code (e.g. RS-0012) or AUTO:", 180).upper()
+    state["coach_code"] = coach
     url = state.get("last_url") or EDR_URL
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(1200)
-    if COACH_CODE == "AUTO":
+    if coach == "AUTO":
         page.get_by_role("button", name=re.compile("Auto Assign Seats", re.I)).click()
         page.wait_for_timeout(1500)
         shot = persist_context(context, page, state, "review.png")
         tg_send_photo(shot, "📋 Review booking. Reply CONFIRM to pay.")
         return
-    page.get_by_text(COACH_CODE, exact=False).first.click()
+    page.get_by_text(coach, exact=False).first.click()
     page.wait_for_timeout(1500)
     shot = persist_context(context, page, state, "seat_map.png")
-    tg_send_photo(shot, f"💺 Seat map for {COACH_CODE}. Reply with seat number (e.g. 64).")
+    tg_send_photo(shot, f"💺 Seat map for {coach}. Reply with seat number (e.g. 64).")
 
 
 def step_confirm_pay(page, context, state: dict):
     url = state.get("last_url") or EDR_URL
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(1200)
-    if SEAT_NUMBER:
+    seat = SEAT_NUMBER
+    if not seat and CHAT_ID:
+        seat = tg_wait_reply("💺 Reply with seat number (or OK if already auto-assigned):", 180)
+    if seat and seat.upper() != "OK":
         try:
-            page.get_by_text(re.compile(rf"^{re.escape(SEAT_NUMBER)}$")).first.click(timeout=8000)
+            page.get_by_text(re.compile(rf"^{re.escape(seat)}$")).first.click(timeout=8000)
             page.get_by_role("button", name=re.compile("^Continue$", re.I)).click(timeout=8000)
             page.wait_for_timeout(1500)
         except Exception:

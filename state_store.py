@@ -8,7 +8,7 @@ STATE_ROOT = "sessions"
 
 def session_dir(session_id: str) -> str:
     safe = "".join(c for c in session_id if c.isalnum() or c in ("_", "-"))
-    return os.path.join(STATE_ROOT, safe)
+    return os.path.join(STATE_ROOT, safe or "default")
 
 
 def restore(session_id: str):
@@ -43,7 +43,7 @@ def save(session_id: str):
 
 if __name__ == "__main__":
     cmd = sys.argv[1]
-    sid = sys.argv[2]
+    sid = sys.argv[2] if len(sys.argv) > 2 else "manual_run"
     if cmd == "restore":
         restore(sid)
     elif cmd == "save":

@@ -5,8 +5,9 @@ import requests
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GITHUB_TOKEN = os.environ["GITHUB_TOKEN"]
-GITHUB_REPO = os.environ["GITHUB_REPO"]          # e.g. owner/edr-booking-bot
+GITHUB_REPO = os.environ["GITHUB_REPO"]
 WORKFLOW_FILE = os.environ.get("WORKFLOW_FILE", "edr-step-worker.yml")
+DEFAULT_REF = os.environ.get("GITHUB_REF_NAME", "main")
 
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 STATE_FILE = "tbh_sessions.json"
@@ -41,8 +42,10 @@ def dispatch_workflow(inputs: dict):
         "Authorization": f"Bearer {GITHUB_TOKEN}",
         "Accept": "application/vnd.github+json",
     }
-    r = requests.post(url, headers=headers, json={"ref": "main", "inputs": inputs}, timeout=25)
-    r.raise_for_status()
+    clean_inputs = {k: "" if v is None else str(v) for k, v in inputs.items()}
+    r = requests.post(url, headers=headers, json={"ref": DEFAULT_REF, "inputs": clean_inputs}, timeout=25)
+    if r.status_code >= 300:
+        raise RuntimeError(f"GitHub dispatch failed ({r.status_code}): {r.text}")
 
 
 def handle_update(upd: dict):
