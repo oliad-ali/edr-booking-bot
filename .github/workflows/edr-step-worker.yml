@@ -1,0 +1,123 @@
+name: EDR TeleBotHost Step Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_id:
+        description: "Booking session ID (e.g. tg_123456)"
+        required: true
+        type: string
+      chat_id:
+        description: "Telegram chat ID"
+        required: true
+        type: string
+      step:
+        description: "scan_dates | request_otp | submit_otp | select_coach | select_seat | confirm_pay"
+        required: true
+        type: choice
+        options:
+          - scan_dates
+          - request_otp
+          - submit_otp
+          - select_coach
+          - select_seat
+          - confirm_pay
+      route:
+        description: "ADM_DIR or DIR_ADM"
+        required: false
+        default: "ADM_DIR"
+        type: string
+      travel_date:
+        description: "Selected travel date (YYYY-MM-DD)"
+        required: false
+        default: ""
+        type: string
+      coach_class:
+        description: "Regular Seat | Economy Bed | VIP Bed"
+        required: false
+        default: "Regular Seat"
+        type: string
+      berth_pref:
+        description: "Upper | Middle | Lower (optional)"
+        required: false
+        default: ""
+        type: string
+      fan_number:
+        description: "16-digit Fayda FAN/FCN (for request_otp)"
+        required: false
+        default: ""
+        type: string
+      otp_code:
+        description: "6-digit OTP code (for submit_otp)"
+        required: false
+        default: ""
+        type: string
+      coach_code:
+        description: "Coach code or AUTO (for select_seat)"
+        required: false
+        default: ""
+        type: string
+      seat_number:
+        description: "Seat number (for confirm_pay)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: edr-session-${{ inputs.session_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+
+      - name: Restore session state
+        run: python state_store.py restore "${{ inputs.session_id }}"
+
+      - name: Execute booking step
+        env:
+          EDR_URL: ${{ secrets.EDR_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SESSION_ID: ${{ inputs.session_id }}
+          CHAT_ID: ${{ inputs.chat_id }}
+          STEP: ${{ inputs.step }}
+          ROUTE: ${{ inputs.route }}
+          TRAVEL_DATE: ${{ inputs.travel_date }}
+          COACH_CLASS: ${{ inputs.coach_class }}
+          BERTH_PREF: ${{ inputs.berth_pref }}
+          FAN_NUMBER: ${{ inputs.fan_number }}
+          OTP_CODE: ${{ inputs.otp_code }}
+          COACH_CODE: ${{ inputs.coach_code }}
+          SEAT_NUMBER: ${{ inputs.seat_number }}
+        run: python edr_worker.py
+
+      - name: Save session state & screenshots
+        if: always()
+        run: python state_store.py save "${{ inputs.session_id }}"
+
+      - name: Commit session state to bot-state branch
+        if: always()
+        run: |
+          git config user.name "edr-bot[actions]"
+          git config user.email "edr-bot@users.noreply.github.com"
+          git add -f sessions || true
+          git commit -m "Update session ${{ inputs.session_id }} (${{ inputs.step }})" || true
+          git push origin HEAD:refs/heads/bot-state || true
