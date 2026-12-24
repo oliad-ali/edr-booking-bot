@@ -6,12 +6,12 @@ from playwright.sync_api import sync_playwright
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = str(os.environ["TELEGRAM_CHAT_ID"]).strip()
-ROUTE = os.environ["ROUTE"]
-TRAVEL_DATE = os.environ["TRAVEL_DATE"].strip()
-COACH_CLASS = os.environ.get("COACH_CLASS", "Regular Seat")
+SCHEDULE_URL = (os.environ.get("SCHEDULE_URL") or "").strip()
+EDR_BASE_URL = (os.environ.get("EDR_URL") or "").strip()
+TARGET_URL = SCHEDULE_URL or EDR_BASE_URL
+COACH_CLASS = os.environ.get("COACH_CLASS", "Regular Seat").strip()
 BERTH_PREF = os.environ.get("BERTH_PREF", "").strip()
 FAN_NUMBER = re.sub(r"\s+", "", os.environ["FAN_NUMBER"])
-EDR_BASE_URL = os.environ["EDR_URL"].strip()
 
 API_BASE = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
@@ -71,13 +71,23 @@ def tg_wait_reply(prompt: str, timeout_sec: int = 240) -> str:
     raise TimeoutError("Timed out waiting for your reply on Telegram.")
 
 
+def has_available_tickets(page) -> bool:
+    body_text = page.inner_text("body")
+    if re.search(r"\b\d+\s+(seat|seats|ticket|tickets)\s+left\b", body_text, re.I):
+        return True
+    if re.search(r"\b\d+\s+of\s+\d+\s+seats\s+available\b", body_text, re.I):
+        return True
+    select_buttons = page.get_by_role("button", name=re.compile("^Select$", re.I))
+    return select_buttons.count() > 0
+
+
 def run():
-    origin, dest = ("Adama", "Dire Dawa") if ROUTE == "ADM_DIR" else ("Dire Dawa", "Adama")
+    if not TARGET_URL:
+        raise ValueError("Missing SCHEDULE_URL input and EDR_URL secret.")
+
     tg_send(
-        f"🚆 Starting booking\n"
-        f"• Route: *{origin} → {dest}*\n"
-        f"• Date: *{TRAVEL_DATE}*\n"
-        f"• Class: *{COACH_CLASS}*" + (f" ({BERTH_PREF})" if BERTH_PREF else "")
+        f"🚆 Starting booking from Available Schedules page\n"
+        f"• Preferred Class: *{COACH_CLASS}*" + (f" ({BERTH_PREF})" if BERTH_PREF else "")
     )
 
     with sync_playwright() as p:
@@ -86,18 +96,46 @@ def run():
         page = context.new_page()
 
         try:
-            # --- Step 1: Open portal & select schedule ---
-            page.goto(EDR_BASE_URL, wait_until="networkidle", timeout=60000)
-            page.screenshot(path="step1_home.png")
-
-            # Wait until Available schedules appears (adjust search filling to match your existing watcher if needed)
+            # --- Step 1: Open Available Schedules / ticket page directly ---
+            page.goto(TARGET_URL, wait_until="networkidle", timeout=60000)
             page.get_by_text("Available schedules").wait_for(timeout=30000)
-            page.get_by_role("button", name="Select").first.click()
+            page.screenshot(path="step1_schedules.png")
+
+            if not has_available_tickets(page):
+                tg_send_photo(
+                    "step1_schedules.png",
+                    "⛔ No available tickets on this schedule page (fully booked). Stopping.",
+                )
+                return
+
+            page.get_by_role("button", name=re.compile("^Select$", re.I)).first.click()
 
             # --- Step 2: Choose Your Coach ---
             page.get_by_text("Choose Your Coach").wait_for(timeout=20000)
-            page.get_by_text(COACH_CLASS, exact=False).first.click()
-            if BERTH_PREF and COACH_CLASS in ("Economy Bed", "VIP Bed"):
+            page.screenshot(path="step2_coaches.png")
+            tg_send_photo("step2_coaches.png", "Coach options on portal")
+
+            coach_choice = tg_wait_reply(
+                f"🎟️ Default from workflow: *{COACH_CLASS}*\n"
+                "Reply with `1` (Regular Seat), `2` (Economy Bed), `3` (VIP Bed), or `OK` to keep default:",
+                timeout_sec=120,
+            ).strip().lower()
+
+            coach_map = {
+                "1": "Regular Seat",
+                "regular": "Regular Seat",
+                "regular seat": "Regular Seat",
+                "2": "Economy Bed",
+                "economy": "Economy Bed",
+                "economy bed": "Economy Bed",
+                "3": "VIP Bed",
+                "vip": "VIP Bed",
+                "vip bed": "VIP Bed",
+            }
+            selected_coach_class = coach_map.get(coach_choice, COACH_CLASS)
+
+            page.get_by_text(selected_coach_class, exact=False).first.click()
+            if BERTH_PREF and selected_coach_class in ("Economy Bed", "VIP Bed"):
                 page.get_by_text(BERTH_PREF, exact=False).first.click()
             page.get_by_role("button", name=re.compile("Continue to Passenger Details", re.I)).click()
 
@@ -112,7 +150,6 @@ def run():
                 fayda_page = fayda_info.value
                 fayda_page.wait_for_load_state("domcontentloaded")
             except Exception:
-                # Opened in the same tab
                 fayda_page.wait_for_load_state("domcontentloaded")
 
             # --- Step 5: Enter FAN/FCN & request OTP ---
