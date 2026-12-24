@@ -123,7 +123,7 @@ def fill_fayda_otp(fayda_page, otp_digits: str):
 def wait_for_schedules_page(page, timeout_ms: int = 45000):
     patterns = [
         re.compile("Available schedules", re.I),
-        re.compile("EDR-\d+", re.I),
+        re.compile(r"EDR-\d+", re.I),
         re.compile("Select", re.I),
     ]
     deadline = time.time() + (timeout_ms / 1000.0)
@@ -148,10 +148,9 @@ def prompt_fan_number() -> str:
     if re.fullmatch(r"\d{16}", ENV_FAN_NUMBER):
         return ENV_FAN_NUMBER
 
-    for attempt in range(3):
+    for _ in range(3):
         raw = tg_wait_reply(
-            "🪪 *Fayda FAN/FCN required*
-"
+            "🪪 *Fayda FAN/FCN required*\n"
             "Reply with your *16-digit FAN/FCN number* (spaces allowed):",
             timeout_sec=240,
         )
@@ -163,10 +162,9 @@ def prompt_fan_number() -> str:
 
 
 def prompt_otp_code() -> str:
-    for attempt in range(3):
+    for _ in range(3):
         raw = tg_wait_reply(
-            "🔐 *Fayda OTP sent!*
-"
+            "🔐 *Fayda OTP sent!*\n"
             "Reply with the *6-digit OTP code* sent to your phone/email:",
             timeout_sec=270,
         )
@@ -201,8 +199,7 @@ def run():
 
         try:
             # --- Step 1: Open Available Schedules / ticket page directly ---
-            tg_send(f"🚆 Opening schedule page:
-`{target_url}`")
+            tg_send(f"🚆 Opening schedule page:\n`{target_url}`")
             page.goto(target_url, wait_until="domcontentloaded", timeout=60000)
             try:
                 page.wait_for_load_state("networkidle", timeout=20000)
@@ -227,8 +224,7 @@ def run():
             tg_send_photo("step2_coaches.png", "Coach options on portal")
 
             coach_choice = tg_wait_reply(
-                f"🎟️ Choose coach class (default: *{DEFAULT_COACH_CLASS}*):
-"
+                f"🎟️ Choose coach class (default: *{DEFAULT_COACH_CLASS}*):\n"
                 "Reply `1` Regular Seat, `2` Economy Bed, `3` VIP Bed, or `OK`:",
                 timeout_sec=150,
             ).strip().lower()
@@ -281,7 +277,7 @@ def run():
             # --- Step 8: Coach & Seat Selection ---
             page.wait_for_timeout(2000)
             page.screenshot(path="coaches.png", full_page=True)
-            coach_nodes = page.locator("text=/RS-\d+|EB-\d+|VB-\d+/")
+            coach_nodes = page.locator(r"text=/RS-\d+|EB-\d+|VB-\d+/")
             coaches = []
             for i in range(coach_nodes.count()):
                 txt = coach_nodes.nth(i).inner_text().strip()
@@ -291,10 +287,7 @@ def run():
             coach_list = "\n".join(f"• `{c}`" for c in coaches) or "• No codes parsed—check screenshot"
             tg_send_photo("coaches.png", "Available coaches")
             chosen_coach = tg_wait_reply(
-                f"🚃 *Select a Coach:*
-{coach_list}
-
-"
+                f"🚃 *Select a Coach:*\n{coach_list}\n\n"
                 "Reply with the coach code (e.g. `RS-0012`) or `AUTO` for Auto Assign Seats:",
                 timeout_sec=180,
             ).strip().upper()
