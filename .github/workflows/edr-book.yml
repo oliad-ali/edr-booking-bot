@@ -9,8 +9,9 @@ on:
         default: ""
         type: string
       coach_class:
-        description: "Coach class"
-        required: true
+        description: "Default coach class (bot will also ask user)"
+        required: false
+        default: "Regular Seat"
         type: choice
         options: ["Regular Seat", "Economy Bed", "VIP Bed"]
       berth_pref:
@@ -20,8 +21,9 @@ on:
         type: choice
         options: ["", "Upper", "Middle", "Lower"]
       fan_number:
-        description: "16-digit Fayda FAN/FCN number"
-        required: true
+        description: "Optional 16-digit Fayda FAN/FCN (leave blank to enter in Telegram)"
+        required: false
+        default: ""
         type: string
       target_chat_id:
         description: "Telegram chat ID to interact with"
