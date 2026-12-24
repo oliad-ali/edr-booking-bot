@@ -3,6 +3,7 @@
 Automated Ethio-Djibouti Railway (EDR) ticket booking assistant starting from the **Available schedules** page using **GitHub Actions**, **Playwright**, and a dedicated **Telegram Bot**.
 
 ## Behavior
+- Runs on `ubuntu-24.04` for compatibility with Playwright `1.51.0` and Chromium dependency installation.
 - Opens `schedule_url` (workflow input) or falls back to `EDR_URL` secret.
 - Checks if tickets are available; if fully booked, sends a Telegram notification and stops immediately.
 - Prompts in Telegram for coach class choice (`1` Regular Seat, `2` Economy Bed, `3` VIP Bed, or `OK`), Fayda 6-digit OTP, and coach/seat number.
