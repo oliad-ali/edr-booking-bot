@@ -1,0 +1,63 @@
+name: EDR Interactive Booking
+
+on:
+  workflow_dispatch:
+    inputs:
+      schedule_url:
+        description: "Direct Available Schedules / ticket page URL (optional; falls back to EDR_URL secret)"
+        required: false
+        default: ""
+        type: string
+      coach_class:
+        description: "Coach class"
+        required: true
+        type: choice
+        options: ["Regular Seat", "Economy Bed", "VIP Bed"]
+      berth_pref:
+        description: "Berth preference (for Economy/VIP Bed only)"
+        required: false
+        default: ""
+        type: choice
+        options: ["", "Upper", "Middle", "Lower"]
+      fan_number:
+        description: "16-digit Fayda FAN/FCN number"
+        required: true
+        type: string
+      target_chat_id:
+        description: "Telegram chat ID to interact with"
+        required: true
+        type: string
+
+concurrency:
+  group: edr-booking-${{ inputs.target_chat_id }}
+  cancel-in-progress: false
+
+jobs:
+  book:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+
+      - name: Run EDR Booker
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ inputs.target_chat_id }}
+          SCHEDULE_URL: ${{ inputs.schedule_url }}
+          EDR_URL: ${{ secrets.EDR_URL }}
+          COACH_CLASS: ${{ inputs.coach_class }}
+          BERTH_PREF: ${{ inputs.berth_pref }}
+          FAN_NUMBER: ${{ inputs.fan_number }}
+        run: python edr_booker.py
