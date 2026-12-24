@@ -4,16 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       session_id:
-        description: "Booking session ID (e.g. tg_123456)"
-        required: true
+        description: "Booking session ID (optional; defaults to manual_run)"
+        required: false
+        default: "manual_run"
         type: string
       chat_id:
-        description: "Telegram chat ID"
-        required: true
+        description: "Telegram chat ID (optional; falls back to TELEGRAM_CHAT_ID secret)"
+        required: false
+        default: ""
         type: string
       step:
         description: "scan_dates | request_otp | submit_otp | select_coach | select_seat | confirm_pay"
-        required: true
+        required: false
+        default: "scan_dates"
         type: choice
         options:
           - scan_dates
@@ -43,28 +46,28 @@ on:
         default: ""
         type: string
       fan_number:
-        description: "16-digit Fayda FAN/FCN (for request_otp)"
+        description: "16-digit Fayda FAN/FCN (optional; bot can ask in Telegram)"
         required: false
         default: ""
         type: string
       otp_code:
-        description: "6-digit OTP code (for submit_otp)"
+        description: "6-digit OTP code (optional; bot can ask in Telegram)"
         required: false
         default: ""
         type: string
       coach_code:
-        description: "Coach code or AUTO (for select_seat)"
+        description: "Coach code or AUTO"
         required: false
         default: ""
         type: string
       seat_number:
-        description: "Seat number (for confirm_pay)"
+        description: "Seat number"
         required: false
         default: ""
         type: string
 
 concurrency:
-  group: edr-session-${{ inputs.session_id }}
+  group: edr-session-${{ inputs.session_id || 'default' }}
   cancel-in-progress: false
 
 permissions:
@@ -90,13 +93,14 @@ jobs:
           playwright install --with-deps chromium
 
       - name: Restore session state
-        run: python state_store.py restore "${{ inputs.session_id }}"
+        run: python state_store.py restore "${{ inputs.session_id || 'manual_run' }}"
 
       - name: Execute booking step
         env:
           EDR_URL: ${{ secrets.EDR_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          SESSION_ID: ${{ inputs.session_id }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SESSION_ID: ${{ inputs.session_id || 'manual_run' }}
           CHAT_ID: ${{ inputs.chat_id }}
           STEP: ${{ inputs.step }}
           ROUTE: ${{ inputs.route }}
@@ -111,7 +115,7 @@ jobs:
 
       - name: Save session state & screenshots
         if: always()
-        run: python state_store.py save "${{ inputs.session_id }}"
+        run: python state_store.py save "${{ inputs.session_id || 'manual_run' }}"
 
       - name: Commit session state to bot-state branch
         if: always()
@@ -119,5 +123,5 @@ jobs:
           git config user.name "edr-bot[actions]"
           git config user.email "edr-bot@users.noreply.github.com"
           git add -f sessions || true
-          git commit -m "Update session ${{ inputs.session_id }} (${{ inputs.step }})" || true
+          git commit -m "Update session ${{ inputs.session_id || 'manual_run' }} (${{ inputs.step }})" || true
           git push origin HEAD:refs/heads/bot-state || true
